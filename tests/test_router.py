@@ -54,3 +54,32 @@ def test_report_pareto_and_savings():
     assert "small" in summary["pareto"]
     assert summary["savings_vs_largest_pct"]["cheapest_eligible"] == "mid"
     assert summary["savings_vs_largest_pct"]["savings_pct"] > 50
+
+
+def test_ask_escalates_on_quality_failure():
+    from aksararouter.ask import ask
+    from aksararouter.client import Completion
+    answers = {"small": "ok", "mid": "Ini jawaban yang cukup panjang dan jelas untuk pengguna."}
+    def fake(model, prompt):
+        return Completion(answers[model], model, 500, 300, 42.0)
+    r = ask("Ringkas laporan ini", models=MODELS, completer=fake)
+    assert [a["model"] for a in r["attempts"]] == ["small", "mid"]
+    assert r["model"] == "mid" and r["savings_vs_largest_pct"] > 0
+
+
+def test_dataset_balanced_and_unique():
+    import collections
+    tasks = load_tasks()
+    assert len(tasks) >= 42
+    assert len({t["id"] for t in tasks}) == len(tasks)
+    counts = collections.Counter(t["category"] for t in tasks)
+    assert all(counts[c] >= 4 for c in
+               ("ringkas", "ekstraksi", "reasoning", "coding", "grounding"))
+
+
+def test_ui_offline_dry_run_is_honest():
+    import os
+    os.environ.pop("NEBIUS_API_KEY", None)
+    from aksararouter.app import render
+    page = render("Ringkas laporan ini jadi tiga poin")
+    assert "dry run offline" in page and "ringkas" in page
