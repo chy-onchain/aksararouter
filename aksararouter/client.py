@@ -1,17 +1,13 @@
-"""Direct Nebius Token Factory client.
+"""Direct Nebius Token Factory client (stdlib only, no dependencies).
 
-Core inference must call Token Factory directly (hackathon rule), so this is a
-thin wrapper over the OpenAI-compatible endpoint with latency/cost accounting.
-The API key is read from the environment only and never logged.
+Core inference calls Token Factory directly (hackathon rule). API key comes
+from the environment only and is never logged.
 """
 from __future__ import annotations
-
-import os
-import time
+import json, os, time, urllib.request
 from dataclasses import dataclass
 
 BASE_URL = "https://api.tokenfactory.nebius.com/v1/"
-
 
 @dataclass
 class Completion:
@@ -21,25 +17,23 @@ class Completion:
     output_tokens: int
     latency_ms: float
 
-
-def complete(model: str, prompt: str, system: str = "Jawab dalam Bahasa Indonesia.") -> Completion:
-    from openai import OpenAI  # imported lazily so tests need no dependency
-
-    api_key = os.environ["NEBIUS_API_KEY"]
-    client = OpenAI(base_url=BASE_URL, api_key=api_key)
+def complete(model, prompt, system="Jawab dalam Bahasa Indonesia.", timeout=60.0):
+    key = os.environ.get("NEBIUS_API_KEY")
+    if not key:
+        raise RuntimeError("NEBIUS_API_KEY belum diatur di environment")
+    body = json.dumps({"model": model,
+        "messages": [{"role": "system", "content": system},
+                     {"role": "user", "content": prompt}],
+        "temperature": 0.2}).encode()
+    req = urllib.request.Request(BASE_URL + "chat/completions", data=body,
+        method="POST", headers={"Authorization": "Bearer " + key,
+                                "Content-Type": "application/json"})
     start = time.perf_counter()
-    resp = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "system", "content": system},
-                  {"role": "user", "content": prompt}],
-        temperature=0.2,
-    )
-    latency_ms = (time.perf_counter() - start) * 1000
-    usage = resp.usage
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.loads(resp.read())
+    usage = payload.get("usage") or {}
     return Completion(
-        text=resp.choices[0].message.content or "",
-        model=model,
-        input_tokens=usage.prompt_tokens if usage else 0,
-        output_tokens=usage.completion_tokens if usage else 0,
-        latency_ms=latency_ms,
-    )
+        text=payload["choices"][0]["message"].get("content") or "",
+        model=model, input_tokens=usage.get("prompt_tokens", 0),
+        output_tokens=usage.get("completion_tokens", 0),
+        latency_ms=(time.perf_counter() - start) * 1000)
